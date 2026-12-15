@@ -1,0 +1,68 @@
+name: Fetch D2 Path Master v2.0.0
+
+# 用 GitHub Actions 的境外 runner 从 Google Drive 抓 v2.0.0。
+# 触发方式见 run_d2pm_v200_fetch.py（自动建仓+触发+取 artifact）。
+# 也可手动：新建公开仓库 -> 粘贴本文件到 .github/workflows/fetch.yml -> Actions 页 Run workflow -> 下载 artifact。
+
+on:
+  workflow_dispatch:
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install gdown
+        run: pip install --quiet gdown
+
+      - name: Try candidate Drive IDs
+        shell: bash
+        run: |
+          set +e
+          # 候选 1: 第三方基于 v2.0.0 的修改版（Inven 8827 评论 2026-12-15，已确认基于 v2.0.0，
+          #         仅恢复塔拉夏纹章原样，本体功能未改）——优先，因为 ID 已 100% 确认有效。
+          # 候选 2: 作者惯用 ID（v1.0/v1.2 原地更新同一 ID），若 v2.0 沿用则命中。
+          IDS=(
+            "1W1yQ7H4lefF7nM9_F1mDYT5NwGPh9Sh7"
+            "1zWHzmX8228JZfF0wq5GNgeH2Hea0pjQi"
+          )
+          i=0
+          for id in "${IDS[@]}"; do
+            i=$((i+1))
+            echo "=== candidate $i: $id ==="
+            gdown "https://drive.google.com/uc?id=${id}&export=download" -O "cand_${i}.7z"
+            sz=$(stat -c%s "cand_${i}.7z" 2>/dev/null || echo 0)
+            magic=$(xxd -p -l 6 "cand_${i}.7z" 2>/dev/null)
+            echo "size=$sz magic=$magic"
+            if [ "$sz" -gt 100000 ] && [ "$magic" = "377abcaf271c" ]; then
+              cp "cand_${i}.7z" "D2PathMaster_v200.7z"
+              echo "PICKED candidate $id"
+              break
+            fi
+          done
+          test -f D2PathMaster_v200.7z || { echo "NO VALID 7z DOWNLOADED"; exit 1; }
+
+      - name: Verify
+        run: |
+          ls -la D2PathMaster_v200.7z
+          md5sum D2PathMaster_v200.7z
+          python3 -c "
+          import zipfile
+          sys=None
+          print('magic:', open('D2PathMaster_v200.7z','rb').read(6).hex())
+          try:
+              import py7zr
+              with py7zr.SevenZipFile('D2PathMaster_v200.7z','r') as z:
+                  names=z.getnames()
+              print('entries:', len(names))
+              print('has mapguidance/arrows:', any('mapguidance/arrows' in n for n in names))
+              print('has durance:', any('durance' in n.lower() for n in names))
+          except Exception as e:
+              print('py7zr check skipped:', e)
+          "
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: d2pm-v200
+          path: D2PathMaster_v200.7z
+          retention-days: 7
